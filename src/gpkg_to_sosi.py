@@ -637,8 +637,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         description="Export a GeoPackage to a SOSI text file.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("gpkg", help="Input GeoPackage file path")
-    p.add_argument("output", help="Output SOSI file path")
+    p.add_argument("--gpkg", help="Input GeoPackage file path")
+    p.add_argument("--output", help="Output SOSI file path")
     p.add_argument("--layer", default=None, help="Layer name (default: all layers)")
     p.add_argument("--epsg", type=int, default=None, help="Override EPSG code")
     p.add_argument("--koordsys", type=int, default=None, help="Override KOORDSYS code")
@@ -647,6 +647,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--encoding", default=_DEFAULT_ENCODING, help="Output text encoding")
     p.add_argument("--exclude", nargs="*", default=None, help="Columns to exclude from properties")
     return p
+
+    # Example usage:
+    # python .\src\gpkg_to_sosi.py --gpkg ".\input\follum.gpkg" --output ".\output\follum.sos" --layer follum --epsg 25833 --koordsys 22 --objtype-column type --enhet 0.01 --encoding ISO8859-1 --exclude id timestamp
 
 
 def main(argv: Optional[List[str]] = None) -> None:
