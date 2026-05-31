@@ -146,7 +146,111 @@ Maps VERT-DATUM string to `{ "epsg": <int>, "name": <str> }`.
 
 Maps TEGNSETT string to Python encoding name.
 
-## 3. General GeoPackage Exporter
+## 3. DXF Exporter
+
+Module: `sosi_to_dxf.py`
+Dependency: [`ezdxf`](https://ezdxf.readthedocs.io/) ≥ 1.1
+
+### Main API
+
+```python
+sosi_to_dxf(sosi_path, dxf_path, koordsys_jsonc=None) -> None
+```
+
+Parses *sosi_path* with `parse_sosi_file()` and writes a DXF R2010 file to
+*dxf_path*.  The `koordsys_jsonc` argument defaults to
+`settings/sosi_koordsys.jsonc` relative to the project root when the file
+exists.
+
+### Coordinate axis order
+
+SOSI stores coordinates as `(N, E, H)` — northing, easting, height.
+The DXF exporter swaps axes so that:
+
+```
+DXF X = Easting (E)
+DXF Y = Northing (N)
+DXF Z = Height (H)
+```
+
+This matches standard GIS / CAD convention where X is the horizontal/east axis.
+
+### Layer names
+
+Each DXF entity is placed on a layer named from the source object's
+`..OBJTYPE` property (e.g. `VannledningKurve`, `KumPunkt`).  If `..OBJTYPE`
+is absent, the raw SOSI geometry type (`KURVE`, `PUNKT`, …) is used as a
+fallback.  Characters that are invalid in DXF layer names are replaced with
+underscores.
+
+### Geometry type mapping
+
+| SOSI type | DXF entity | Detail |
+|-----------|------------|--------|
+| `.PUNKT`  | `POINT` | 3D point at first coordinate |
+| `.KURVE`  | `LWPOLYLINE` | When all Z values are 0 |
+| `.KURVE`  | `3DPOLYLINE` | When any Z value is non-zero |
+| `.BUEP`   | `LWPOLYLINE` / `3DPOLYLINE` | Arc densified via `densify_buep()` (16 segments by default) |
+| `.FLATE`  | `HATCH` + `LWPOLYLINE` | Outer ring + holes (see below); boundary also emitted as polyline |
+| `.TEKST`  | `TEXT` | Placed at first coordinate; height from `..HØYDE` or 1.0 m default |
+
+### FLATE polygon with inner holes
+
+Polygon topology is resolved via `resolve_flate_rings()` (added to
+`sosi_parser.py`):
+
+1. `FLATE.refs` is scanned for consecutive same-sign runs of IDs.
+2. **Positive run** → all refs are chained into the outer ring.
+3. **Each contiguous negative run** → chained into one independent hole ring
+   (coordinates reversed, same junction-dedup and auto-close logic as the
+   outer ring).
+4. Returns `(outer_ring, [hole1, hole2, ...])` as `(N, E, H)` tuples.
+
+The DXF HATCH entity is built with:
+- Outer boundary: `flags = BOUNDARY_PATH_EXTERNAL`
+- Each hole: `flags = BOUNDARY_PATH_OUTERMOST`
+
+In addition to the HATCH, a `LWPOLYLINE` is emitted for the outer boundary
+and each hole boundary so the outlines are visible in viewers that hide fills.
+
+### `resolve_flate_rings()` signature
+
+```python
+resolve_flate_rings(
+    flate: SosiObject,
+    all_objects: Dict[int, SosiObject],
+    enhet: float,
+    origo_n: float = 0.0,
+    origo_e: float = 0.0,
+) -> Tuple[Optional[List[Tuple[float,float,float]]], List[List[Tuple[float,float,float]]]]
+```
+
+Returns `(outer_ring, holes)`.  `outer_ring` is `None` if the ring could not
+be built (missing references or fewer than 3 points).  `holes` is an empty
+list when there are no interior rings.
+
+### CLI
+
+```text
+python src/sosi_to_dxf.py INPUT.sos [--output OUTPUT.dxf] [--koordsys FILE.jsonc] [--verbose]
+```
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `INPUT.sos` | required | Source SOSI file |
+| `--output` / `-o` | `INPUT.dxf` (same directory) | Destination DXF file |
+| `--koordsys` | `settings/sosi_koordsys.jsonc` | KOORDSYS → EPSG mapping file |
+| `--verbose` / `-v` | off | Enable DEBUG logging |
+
+### Notes
+
+- Objects whose type is not one of the five above are silently skipped
+  (a DEBUG log message is emitted).
+- Per-object errors are caught, logged as `ERROR`, and the object is skipped
+  so one bad object does not abort the entire export.
+- The output directory is created automatically if it does not exist.
+
+## 4. General GeoPackage Exporter
 
 Module: `sosi_to_gpkg.py`
 
@@ -194,7 +298,7 @@ sosi_to_gpkg.py <sosi_file> <output_gpkg>
     [--buep-segments N]
 ```
 
-## 4. Pipe Domain Utilities
+## 5. Pipe Domain Utilities
 
 Module: `sosi_pipe_utils.py`
 
@@ -214,7 +318,7 @@ Z(d) = F_Z + (T_Z − F_Z) × (d / total_2d_length)
 
 Where `d` is the cumulative 2D distance along the polyline.
 
-## 5. Pipe KURVE Parser (legacy)
+## 6. Pipe KURVE Parser (legacy)
 
 Module: `sosi_kurve_parser.py`
 
@@ -255,7 +359,7 @@ Input file is opened with fallback encodings in this order:
 2. `cp1252`
 3. `latin-1`
 
-## 6. Geometry preparation
+## 7. Geometry preparation
 
 Class: `SosiKurve`
 
@@ -267,7 +371,7 @@ Class: `SosiKurve`
 
 If total 2D length is zero, all vertices are assigned `F_Z`.
 
-## 7. IFC export
+## 8. IFC export
 
 Module: `sosi_kurve_to_ifc.py`
 
@@ -350,7 +454,7 @@ Activated by passing a `label_config` dict (or via `--labels` on the CLI).
 - **KURVE**: label placed at the geometric midpoint of the polyline (50 % cumulative 2D length), offset upward by `label_height_offset`.
 - **PUNKT** (manhole/drain): label placed at the XY position of the PUNKT, at `TOPPLOKKH + label_height_offset`.
 
-## 8. CLI
+## 9. CLI
 
 Script: `sosi_kurve_to_ifc.py`
 
@@ -427,7 +531,7 @@ python sosidirect/sosi_kurve_to_ifc.py ^
   --label-char-data character_paths.json
 ```
 
-## 9. Validation and tests
+## 10. Validation and tests
 
 Test files:
 
