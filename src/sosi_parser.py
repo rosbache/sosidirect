@@ -357,6 +357,73 @@ def resolve_flate_geometry(
     return ring
 
 
+def resolve_flate_rings(
+    flate: SosiObject,
+    all_objects: Dict[int, SosiObject],
+    enhet: float,
+    origo_n: float = 0.0,
+    origo_e: float = 0.0,
+) -> Tuple[Optional[List[Tuple[float, float, float]]], List[List[Tuple[float, float, float]]]]:
+    """Build outer ring and hole rings from a FLATE's REF list.
+
+    Positive ref IDs contribute to the outer ring; consecutive runs of
+    negative ref IDs each form one interior hole ring.
+
+    Returns a tuple ``(outer_ring, holes)`` where each ring is a list of
+    ``(N, E, H)`` tuples.  ``outer_ring`` is *None* if it could not be built
+    (e.g. missing references or fewer than 3 points).  ``holes`` may be empty.
+    """
+    if not flate.refs:
+        return None, []
+
+    def _chain_refs(
+        signed_ids: List[int],
+    ) -> Optional[List[Tuple[float, float, float]]]:
+        """Chain a sequence of signed ref IDs into a single closed ring."""
+        ring: List[Tuple[float, float, float]] = []
+        for signed_id in signed_ids:
+            abs_id = abs(signed_id)
+            ref_obj = all_objects.get(abs_id)
+            if ref_obj is None:
+                logger.warning(
+                    "FLATE %d references missing object %d — skipping ref",
+                    flate.object_id, abs_id,
+                )
+                continue
+            coords = ref_obj.scaled_coordinates(enhet, origo_n, origo_e)
+            if signed_id < 0:
+                coords = list(reversed(coords))
+            if ring and coords and _points_close(ring[-1], coords[0]):
+                coords = coords[1:]
+            ring.extend(coords)
+        if len(ring) < 3:
+            return None
+        if not _points_close(ring[0], ring[-1]):
+            ring.append(ring[0])
+        return ring
+
+    # Partition refs into consecutive same-sign runs.
+    # Positive runs → outer ring segments; each negative run → one hole.
+    outer_ids: List[int] = []
+    hole_groups: List[List[int]] = []
+    current_hole: Optional[List[int]] = None
+
+    for signed_id in flate.refs:
+        if signed_id > 0:
+            outer_ids.append(signed_id)
+            current_hole = None  # reset hole accumulator
+        else:
+            if current_hole is None:
+                current_hole = []
+                hole_groups.append(current_hole)
+            current_hole.append(signed_id)
+
+    outer_ring = _chain_refs(outer_ids) if outer_ids else None
+    holes = [h for g in hole_groups if (h := _chain_refs(g)) is not None]
+
+    return outer_ring, holes
+
+
 def densify_buep(
     obj: SosiObject,
     enhet: float,
