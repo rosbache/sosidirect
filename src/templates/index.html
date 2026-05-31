@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOSI Converter</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #f0f2f5;
+      color: #1a1a2e;
+      min-height: 100vh;
+    }
+
+    header {
+      background: #16213e;
+      color: #e0e0e0;
+      padding: 14px 32px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.3);
+    }
+    header svg { width: 28px; height: 28px; }
+    header h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: .5px; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 0;
+      height: calc(100vh - 56px);
+    }
+
+    /* ─── Left panel ─── */
+    .left-panel {
+      background: #fff;
+      border-right: 1px solid #dde1e9;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .tabs {
+      display: flex;
+      border-bottom: 2px solid #dde1e9;
+    }
+    .tab-btn {
+      flex: 1;
+      padding: 11px 0;
+      border: none;
+      background: none;
+      font-size: .875rem;
+      font-weight: 500;
+      color: #777;
+      cursor: pointer;
+      transition: color .15s, border-bottom .15s;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -2px;
+    }
+    .tab-btn.active { color: #0f3460; border-bottom-color: #0f3460; }
+    .tab-btn:hover:not(.active) { color: #333; }
+
+    .tab-content { display: none; flex: 1; overflow-y: auto; padding: 18px; }
+    .tab-content.active { display: block; }
+
+    /* Drop zone */
+    .drop-zone {
+      border: 2px dashed #b0bec5;
+      border-radius: 10px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .2s, background .2s;
+      background: #fafbfc;
+    }
+    .drop-zone.drag-over { border-color: #0f3460; background: #e8f0fe; }
+    .drop-zone svg { color: #90a4ae; margin-bottom: 10px; }
+    .drop-zone p { color: #607d8b; font-size: .875rem; margin-top: 6px; }
+    .drop-zone strong { color: #455a64; }
+    #file-input { display: none; }
+    .browse-btn {
+      margin-top: 14px;
+      display: inline-block;
+      padding: 7px 20px;
+      background: #0f3460;
+      color: #fff;
+      border-radius: 6px;
+      font-size: .85rem;
+      cursor: pointer;
+      border: none;
+    }
+    .browse-btn:hover { background: #16213e; }
+
+    /* Folder panel */
+    .folder-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .folder-row input {
+      flex: 1;
+      padding: 7px 10px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      font-size: .85rem;
+    }
+    .btn-sm {
+      padding: 7px 14px;
+      border: none;
+      background: #0f3460;
+      color: #fff;
+      border-radius: 6px;
+      font-size: .82rem;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-sm:hover { background: #16213e; }
+    .file-list { list-style: none; }
+    .file-list li {
+      padding: 9px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: background .12s;
+      border: 1px solid transparent;
+    }
+    .file-list li:hover { background: #f0f4ff; }
+    .file-list li.selected { background: #e8f0fe; border-color: #0f3460; }
+    .file-list li .fname { font-size: .875rem; font-weight: 500; }
+    .file-list li .fsize { font-size: .78rem; color: #888; margin-left: auto; }
+    .file-list-empty { color: #aaa; font-size: .85rem; padding: 12px 0; }
+
+    /* Selected file badge */
+    #selected-badge {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      background: #e8f0fe;
+      border: 1px solid #0f3460;
+      border-radius: 7px;
+      padding: 8px 12px;
+      margin-bottom: 0;
+      font-size: .85rem;
+      color: #0f3460;
+      font-weight: 500;
+    }
+    #selected-badge.visible { display: flex; }
+    #selected-badge button {
+      margin-left: auto;
+      background: none;
+      border: none;
+      color: #888;
+      cursor: pointer;
+      font-size: 1rem;
+      line-height: 1;
+    }
+
+    /* ─── Options ─── */
+    .options-section {
+      padding: 16px 18px;
+      border-top: 1px solid #eef0f4;
+    }
+    .section-title {
+      font-size: .78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .8px;
+      color: #90a4ae;
+      margin-bottom: 12px;
+    }
+
+    /* Mode toggle */
+    .mode-toggle {
+      display: flex;
+      border: 1px solid #0f3460;
+      border-radius: 7px;
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+    .mode-toggle label {
+      flex: 1;
+      text-align: center;
+      padding: 8px 0;
+      font-size: .85rem;
+      cursor: pointer;
+      color: #0f3460;
+      transition: background .12s, color .12s;
+    }
+    .mode-toggle input[type=radio] { display: none; }
+    .mode-toggle input:checked + label { background: #0f3460; color: #fff; }
+
+    /* Layer names grid */
+    .layer-grid {
+      display: grid;
+      grid-template-columns: 100px 1fr;
+      gap: 7px 12px;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .layer-grid label { font-size: .83rem; color: #555; font-weight: 500; }
+    .layer-grid input {
+      padding: 5px 9px;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+      font-size: .83rem;
+      width: 100%;
+    }
+
+    /* Extra options */
+    .extra-opts {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .opt-field label { font-size: .78rem; color: #777; display: block; margin-bottom: 3px; }
+    .opt-field input {
+      width: 100%;
+      padding: 5px 9px;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+      font-size: .83rem;
+    }
+
+    /* Process button */
+    #process-btn {
+      width: 100%;
+      padding: 11px;
+      background: #0f3460;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: .95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s, opacity .15s;
+    }
+    #process-btn:hover:not(:disabled) { background: #16213e; }
+    #process-btn:disabled { opacity: .5; cursor: default; }
+
+    /* ─── Right panel ─── */
+    .right-panel {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: #f8f9fb;
+    }
+
+    .preview-header {
+      padding: 14px 22px;
+      background: #fff;
+      border-bottom: 1px solid #dde1e9;
+      font-size: .9rem;
+      font-weight: 600;
+      color: #1a1a2e;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .preview-header span { font-weight: 400; color: #888; font-size: .82rem; }
+
+    #preview-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 22px;
+    }
+
+    .preview-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      color: #bbb;
+      gap: 12px;
+    }
+    .preview-placeholder svg { width: 64px; height: 64px; opacity: .4; }
+    .preview-placeholder p { font-size: .9rem; }
+
+    /* Preview cards */
+    .preview-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: #fff;
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: 0 1px 4px rgba(0,0,0,.07);
+      border: 1px solid #eef0f4;
+    }
+    .card h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .6px; color: #90a4ae; margin-bottom: 8px; }
+    .card table { width: 100%; border-collapse: collapse; }
+    .card table td { padding: 3px 0; font-size: .8rem; vertical-align: top; }
+    .card table td:first-child { color: #777; width: 50%; padding-right: 8px; }
+    .card table td:last-child { color: #1a1a2e; font-weight: 500; word-break: break-all; }
+
+    /* Type counts */
+    .type-badges { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: .78rem;
+      font-weight: 600;
+      letter-spacing: .3px;
+    }
+    .badge-punkt { background: #e3f2fd; color: #1565c0; }
+    .badge-kurve { background: #e8f5e9; color: #2e7d32; }
+    .badge-flate { background: #fff3e0; color: #e65100; }
+    .badge-tekst { background: #f3e5f5; color: #6a1b9a; }
+    .badge-buep  { background: #fce4ec; color: #880e4f; }
+    .badge-other { background: #eceff1; color: #546e7a; }
+
+    /* Objtype table */
+    .objtype-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+    .objtype-table th { text-align: left; color: #777; font-weight: 600; padding: 4px 0; border-bottom: 1px solid #eee; }
+    .objtype-table td { padding: 3px 0; }
+    .objtype-table td:last-child { text-align: right; font-weight: 600; color: #0f3460; }
+
+    /* Raw text viewer */
+    .raw-viewer {
+      background: #1e1e2e;
+      color: #cdd6f4;
+      border-radius: 10px;
+      padding: 16px;
+      font-family: 'Consolas', 'Courier New', monospace;
+      font-size: .78rem;
+      line-height: 1.6;
+      overflow-x: auto;
+      white-space: pre;
+      max-height: 340px;
+      overflow-y: auto;
+    }
+
+    /* Status bar */
+    #status-bar {
+      padding: 10px 22px;
+      background: #fff;
+      border-top: 1px solid #dde1e9;
+      font-size: .82rem;
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    #status-bar.success { color: #2e7d32; }
+    #status-bar.error   { color: #c62828; }
+    #status-bar.info    { color: #1565c0; }
+
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid #ccc;
+      border-top-color: #0f3460;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .download-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 16px;
+      background: #2e7d32;
+      color: #fff;
+      border-radius: 6px;
+      text-decoration: none;
+      font-size: .82rem;
+      font-weight: 600;
+      margin-left: 8px;
+    }
+    .download-link:hover { background: #1b5e20; }
+
+    .va-notice {
+      background: #fff8e1;
+      border: 1px solid #ffe082;
+      border-radius: 7px;
+      padding: 8px 12px;
+      font-size: .8rem;
+      color: #795548;
+      margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/>
+    <line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/>
+  </svg>
+  <h1>SOSI Converter</h1>
+</header>
+
+<div class="layout">
+
+  <!-- ═══════════════════════════ LEFT PANEL ═══════════════════════════ -->
+  <div class="left-panel">
+
+    <!-- Tabs -->
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="upload">⬆ Last opp fil</button>
+      <button class="tab-btn" data-tab="folder">📂 Velg fra mappe</button>
+    </div>
+
+    <!-- Upload tab -->
+    <div class="tab-content active" id="tab-upload">
+      <div class="drop-zone" id="drop-zone">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="48" height="48">
+          <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <p><strong>Dra og slipp</strong> en .sos-fil hit</p>
+        <p>eller</p>
+        <button class="browse-btn" onclick="document.getElementById('file-input').click()">Bla gjennom…</button>
+        <input type="file" id="file-input" accept=".sos,.sosi" />
+      </div>
+    </div>
+
+    <!-- Folder tab -->
+    <div class="tab-content" id="tab-folder">
+      <div class="folder-row">
+        <input type="text" id="folder-path" placeholder="Mappe (standard: input/)" />
+        <button class="btn-sm" onclick="loadFolderFiles()">🔄 Last</button>
+      </div>
+      <ul class="file-list" id="file-list">
+        <li class="file-list-empty">Klikk "Last" for å vise filer</li>
+      </ul>
+    </div>
+
+    <!-- Selected file badge (shared between tabs) -->
+    <div style="padding:0 18px 10px;">
+      <div id="selected-badge">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>
+        </svg>
+        <span id="badge-name">–</span>
+        <button onclick="clearSelection()" title="Fjern valg">✕</button>
+      </div>
+    </div>
+
+    <!-- Options -->
+    <div class="options-section" style="flex:1;overflow-y:auto;">
+      <div class="section-title">Behandlingsmodus</div>
+      <div class="mode-toggle">
+        <input type="radio" name="mode" id="mode-standard" value="standard" checked>
+        <label for="mode-standard">Standard</label>
+        <input type="radio" name="mode" id="mode-va" value="va">
+        <label for="mode-va">VA (ledning/kum)</label>
+      </div>
+
+      <div id="va-notice" class="va-notice" style="display:none;">
+        VA-modus eksporterer lagene: <strong>ledning, kum, sluk, va_punkt</strong>.<br>
+        Egendefinerte lagnavn gjelder ikke i VA-modus.
+      </div>
+
+      <div id="layer-names-section">
+        <div class="section-title">Lagnavn</div>
+        <div class="layer-grid">
+          <label>Punkter</label>
+          <input type="text" id="ln-punkt"  placeholder="punkt"  value="punkt" />
+          <label>Linjer</label>
+          <input type="text" id="ln-kurve"  placeholder="kurve"  value="kurve" />
+          <label>Polygoner</label>
+          <input type="text" id="ln-flate"  placeholder="flate"  value="flate" />
+          <label>Tekst</label>
+          <input type="text" id="ln-tekst"  placeholder="tekst"  value="tekst" />
+        </div>
+      </div>
+
+      <div class="section-title">Innstillinger</div>
+      <div class="extra-opts">
+        <div class="opt-field">
+          <label>EPSG (valgfritt)</label>
+          <input type="number" id="opt-epsg" placeholder="auto" />
+        </div>
+        <div class="opt-field">
+          <label>BUEP-segmenter</label>
+          <input type="number" id="opt-buep" value="16" min="4" max="128" />
+        </div>
+      </div>
+
+      <button id="process-btn" onclick="processFile()" disabled>Konverter til GeoPackage</button>
+    </div>
+
+  </div><!-- /left-panel -->
+
+  <!-- ═══════════════════════════ RIGHT PANEL ══════════════════════════ -->
+  <div class="right-panel">
+
+    <div class="preview-header">
+      Forhåndsvisning
+      <span id="preview-filename"></span>
+    </div>
+
+    <div id="preview-area">
+      <div class="preview-placeholder" id="preview-placeholder">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+          <rect x="3" y="3" width="18" height="18" rx="2"/>
+          <path d="M3 9h18M9 21V9"/>
+        </svg>
+        <p>Velg eller last opp en SOSI-fil for å se forhåndsvisning</p>
+      </div>
+    </div>
+
+    <div id="status-bar"></div>
+
+  </div><!-- /right-panel -->
+
+</div><!-- /layout -->
+
+<script>
+// ─── State ──────────────────────────────────────────────────────────────────
+let currentFileId = null;
+let currentFilename = null;
+
+// ─── Tab switching ───────────────────────────────────────────────────────────
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+// ─── Mode toggle ─────────────────────────────────────────────────────────────
+document.querySelectorAll('input[name=mode]').forEach(r => {
+  r.addEventListener('change', () => {
+    const isVA = r.value === 'va';
+    document.getElementById('va-notice').style.display = isVA ? 'block' : 'none';
+    document.getElementById('layer-names-section').style.opacity = isVA ? '.4' : '1';
+    document.getElementById('layer-names-section').style.pointerEvents = isVA ? 'none' : 'auto';
+  });
+});
+
+// ─── Drag & drop ─────────────────────────────────────────────────────────────
+const dropZone = document.getElementById('drop-zone');
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag-over');
+  const files = e.dataTransfer.files;
+  if (files.length > 0) handleFileObject(files[0]);
+});
+document.getElementById('file-input').addEventListener('change', e => {
+  if (e.target.files.length > 0) handleFileObject(e.target.files[0]);
+});
+
+async function handleFileObject(file) {
+  setStatus('info', null, `Laster opp ${file.name}…`);
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', body: form });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    setActiveFile(data.file_id, data.filename);
+  } catch (err) {
+    setStatus('error', null, `Opplasting feilet: ${err.message}`);
+  }
+}
+
+// ─── Folder browser ──────────────────────────────────────────────────────────
+async function loadFolderFiles() {
+  const folder = document.getElementById('folder-path').value.trim();
+  const url = folder ? `/api/folder-files?folder=${encodeURIComponent(folder)}` : '/api/folder-files';
+  const list = document.getElementById('file-list');
+  list.innerHTML = '<li class="file-list-empty">Laster…</li>';
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (data.error) { list.innerHTML = `<li class="file-list-empty">${data.error}</li>`; return; }
+    if (!data.files.length) { list.innerHTML = '<li class="file-list-empty">Ingen .sos-filer funnet</li>'; return; }
+    list.innerHTML = '';
+    data.files.forEach(f => {
+      const li = document.createElement('li');
+      li.innerHTML = `
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>
+        </svg>
+        <span class="fname">${f.name}</span>
+        <span class="fsize">${f.size_kb} KB</span>`;
+      li.title = f.path;
+      li.addEventListener('click', () => selectFolderFile(f.path, f.name, li));
+      list.appendChild(li);
+    });
+  } catch (err) {
+    list.innerHTML = `<li class="file-list-empty">Feil: ${err.message}</li>`;
+  }
+}
+
+async function selectFolderFile(path, name, li) {
+  document.querySelectorAll('#file-list li').forEach(x => x.classList.remove('selected'));
+  li.classList.add('selected');
+  setStatus('info', null, `Registrerer ${name}…`);
+  try {
+    const res = await fetch('/api/register-path', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    setActiveFile(data.file_id, data.filename);
+  } catch (err) {
+    setStatus('error', null, `Feil: ${err.message}`);
+  }
+}
+
+// ─── Active file ─────────────────────────────────────────────────────────────
+async function setActiveFile(fileId, filename) {
+  currentFileId = fileId;
+  currentFilename = filename;
+  document.getElementById('badge-name').textContent = filename;
+  document.getElementById('selected-badge').classList.add('visible');
+  document.getElementById('process-btn').disabled = false;
+  document.getElementById('preview-filename').textContent = filename;
+  await loadPreview(fileId);
+}
+
+function clearSelection() {
+  currentFileId = null;
+  currentFilename = null;
+  document.getElementById('selected-badge').classList.remove('visible');
+  document.getElementById('process-btn').disabled = true;
+  document.getElementById('preview-filename').textContent = '';
+  document.getElementById('preview-area').innerHTML = `
+    <div class="preview-placeholder" id="preview-placeholder">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" width="64" height="64">
+        <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>
+      </svg>
+      <p>Velg eller last opp en SOSI-fil for å se forhåndsvisning</p>
+    </div>`;
+  setStatus('', null, '');
+  document.querySelectorAll('#file-list li').forEach(x => x.classList.remove('selected'));
+}
+
+// ─── Preview ──────────────────────────────────────────────────────────────────
+async function loadPreview(fileId) {
+  setStatus('info', true, 'Laster forhåndsvisning…');
+  try {
+    const res = await fetch(`/api/preview/${fileId}`);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    renderPreview(data);
+    setStatus('', null, '');
+  } catch (err) {
+    setStatus('error', null, `Forhåndsvisning feilet: ${err.message}`);
+  }
+}
+
+function renderPreview(data) {
+  const area = document.getElementById('preview-area');
+
+  // Header table
+  const headerRows = Object.entries(data.header || {})
+    .filter(([,v]) => v !== null && v !== undefined)
+    .map(([k,v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+
+  // Auto-fill EPSG if detected
+  if (data.epsg_detected) {
+    const epsgInput = document.getElementById('opt-epsg');
+    if (!epsgInput.value) epsgInput.placeholder = `${data.epsg_detected} (auto)`;
+  }
+
+  // Type counts
+  const typeCounts = data.type_counts || {};
+  const colorMap = { PUNKT:'punkt', KURVE:'kurve', FLATE:'flate', TEKST:'tekst', BUEP:'buep' };
+  const badgesHtml = Object.entries(typeCounts)
+    .filter(([k]) => k !== '_objtype_counts')
+    .map(([type, cnt]) => {
+      const cls = colorMap[type] || 'other';
+      return `<span class="badge badge-${cls}">${type}: ${cnt}</span>`;
+    }).join('');
+
+  // OBJTYPE breakdown
+  const objtypes = typeCounts._objtype_counts || {};
+  const objtypeRows = Object.entries(objtypes)
+    .map(([t, c]) => `<tr><td>${t}</td><td>${c}</td></tr>`).join('');
+
+  // Raw text
+  const rawText = (data.raw_lines || []).join('\n');
+
+  area.innerHTML = `
+    <div class="preview-cards">
+      <div class="card">
+        <h3>Hodeinformasjon</h3>
+        <table>${headerRows || '<tr><td colspan="2" style="color:#aaa">Ikke tilgjengelig</td></tr>'}</table>
+      </div>
+      <div class="card">
+        <h3>Geometrityper</h3>
+        <div class="type-badges">${badgesHtml || '<span style="color:#aaa;font-size:.8rem">Ingen</span>'}</div>
+        ${objtypeRows ? `
+          <h3 style="margin-top:10px">OBJTYPE-fordeling</h3>
+          <table class="objtype-table">
+            <tr><th>Type</th><th>Antall</th></tr>
+            ${objtypeRows}
+          </table>` : ''}
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:16px;">
+      <h3>Råtekst (første 60 linjer)</h3>
+      <div class="raw-viewer">${escHtml(rawText)}</div>
+    </div>`;
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ─── Process ─────────────────────────────────────────────────────────────────
+async function processFile() {
+  if (!currentFileId) return;
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  const epsgRaw = document.getElementById('opt-epsg').value.trim();
+  const epsg = epsgRaw ? parseInt(epsgRaw) : null;
+  const buep = parseInt(document.getElementById('opt-buep').value) || 16;
+
+  const layerNames = {
+    punkt: document.getElementById('ln-punkt').value.trim() || 'punkt',
+    kurve: document.getElementById('ln-kurve').value.trim() || 'kurve',
+    flate: document.getElementById('ln-flate').value.trim() || 'flate',
+    tekst: document.getElementById('ln-tekst').value.trim() || 'tekst',
+  };
+
+  document.getElementById('process-btn').disabled = true;
+  setStatus('info', true, 'Behandler fil…');
+
+  try {
+    const res = await fetch('/api/process', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        file_id: currentFileId,
+        mode,
+        layer_names: layerNames,
+        epsg,
+        buep_segments: buep,
+      })
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(txt);
+    }
+    const data = await res.json();
+    const summary = data.summary || {};
+    const summaryText = Object.entries(summary)
+      .filter(([k]) => !['epsg','crs'].includes(k))
+      .map(([k,v]) => `${k}: ${v}`)
+      .join(' · ');
+
+    setStatus('success', null,
+      `✓ Ferdig — ${summaryText}`,
+      `/api/download/${data.result_id}`,
+      data.filename
+    );
+  } catch (err) {
+    let msg = err.message;
+    try { const j = JSON.parse(msg); msg = j.detail || msg; } catch {}
+    setStatus('error', null, `Feil: ${msg}`);
+  } finally {
+    document.getElementById('process-btn').disabled = false;
+  }
+}
+
+// ─── Status bar ───────────────────────────────────────────────────────────────
+function setStatus(cls, spinner, text, downloadUrl, downloadName) {
+  const bar = document.getElementById('status-bar');
+  bar.className = cls || '';
+  let html = '';
+  if (spinner) html += '<div class="spinner"></div>';
+  if (text) html += `<span>${text}</span>`;
+  if (downloadUrl) {
+    html += `<a class="download-link" href="${downloadUrl}" download="${downloadName || 'output.gpkg'}">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
+      Last ned ${downloadName || 'GeoPackage'}
+    </a>`;
+  }
+  bar.innerHTML = html;
+}
+
+// ─── Auto-load folder on start ────────────────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  // Pre-load folder tab
+  loadFolderFiles();
+});
+</script>
+</body>
+</html>
