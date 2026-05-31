@@ -34,6 +34,7 @@ Tools for parsing SOSI text files and exporting to IFC, GeoPackage, and GeoTIFF.
 
 - `sosi_parser.py` — General-purpose SOSI parser (`SosiHeader`, `SosiObject`, `SosiFile`)
 - `sosi_to_gpkg.py` — CLI exporter: SOSI → GeoPackage (PUNKT, KURVE, BUEP, FLATE, TEKST)
+- `sosi_to_dxf.py` — CLI exporter: SOSI → DXF (PUNKT, KURVE, BUEP, FLATE with holes, TEKST)
 - `gpkg_to_sosi.py` — CLI exporter: GeoPackage → SOSI (PUNKT, KURVE, FLATE; inverse of `sosi_to_gpkg`)
 - `sosi_koordsys.jsonc` — KOORDSYS → EPSG lookup table (horizontal CRS, vertical datum, TEGNSETT encoding)
 - `sosi_pipe_utils.py` — Pipe-domain Z-interpolation and DIMENSJON extraction
@@ -85,6 +86,40 @@ python sosidirect/sosi_to_gpkg.py ^
   output/va_kum.gpkg ^
   --objtype-filter Kum Sluk
 ```
+
+### Export any SOSI file to DXF
+
+Convert all geometry to a `.dxf` file. The DXF file uses the SOSI `..OBJTYPE`
+value as the layer name for each object. Coordinates are swapped from SOSI
+`(N, E, H)` order to DXF `(X=Easting, Y=Northing, Z=Height)`.
+
+```powershell
+python src/sosi_to_dxf.py input/Kulturminner.sos --output output/Kulturminner.dxf
+```
+
+Default output path (`.dxf` next to the input file):
+
+```powershell
+python src/sosi_to_dxf.py input/hofsfossveien_va.sos
+```
+
+Enable verbose logging:
+
+```powershell
+python src/sosi_to_dxf.py input/KabelkartVAgva.sos --output output/KabelkartVAgva.dxf --verbose
+```
+
+Geometry type mapping:
+
+| SOSI type | DXF entity | Notes |
+|-----------|------------|-------|
+| `.PUNKT`  | `POINT` | 3D point |
+| `.KURVE`  | `LWPOLYLINE` / `3DPOLYLINE` | 2D when all Z=0, else 3D |
+| `.BUEP`   | `LWPOLYLINE` / `3DPOLYLINE` | Arc densified to polyline |
+| `.FLATE`  | `HATCH` + `LWPOLYLINE` outline | Inner holes supported |
+| `.TEKST`  | `TEXT` | Placed at first coordinate |
+
+---
 
 ### Export a GeoPackage to SOSI
 
