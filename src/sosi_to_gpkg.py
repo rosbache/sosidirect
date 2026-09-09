@@ -35,6 +35,30 @@ logger = logging.getLogger(__name__)
 # Public API
 # ---------------------------------------------------------------------------
 
+_DEFAULT_OBJTYPE_Z_PROPERTY: Dict[str, str] = {
+    "Høydekurve": "HØYDE",
+}
+
+
+def _resolve_z_override(
+    obj: SosiObject,
+    objtype_z_property: Optional[Dict[str, str]],
+) -> Optional[float]:
+    """Return a Z override value from a property if *obj* matches the map."""
+    if objtype_z_property is None or obj.objtype is None:
+        return None
+    prop_key = objtype_z_property.get(obj.objtype)
+    if prop_key is None:
+        return None
+    raw = obj.get_property(prop_key)
+    if raw is None:
+        return None
+    try:
+        return float(raw.replace(",", "."))
+    except (ValueError, AttributeError):
+        return None
+
+
 def export_sosi_to_gpkg(
     sosi_path: str,
     output_gpkg_path: str,
@@ -43,6 +67,7 @@ def export_sosi_to_gpkg(
     layers: Optional[Sequence[str]] = None,
     objtype_filter: Optional[Sequence[str]] = None,
     buep_segments: int = 16,
+    objtype_z_property: Optional[Dict[str, str]] = _DEFAULT_OBJTYPE_Z_PROPERTY,
 ) -> Dict[str, object]:
     """Export all objects from a SOSI file to GeoPackage.
 
@@ -61,6 +86,12 @@ def export_sosi_to_gpkg(
         If given, only export objects whose ``OBJTYPE`` is in this list.
     buep_segments:
         Number of segments for BUEP arc densification.
+    objtype_z_property:
+        Mapping of OBJTYPE value (case-sensitive) to a normalised property key
+        whose float value overrides the Z coordinate for all points in the
+        object.  Use this when coordinates are 2-D and elevation is stored as a
+        separate attribute (e.g. ``..HØYDE`` on ``Høydekurve`` contour lines).
+        Defaults to ``{"Høydekurve": "HØYDE"}``.  Pass ``None`` to disable.
 
     Returns
     -------
@@ -119,7 +150,8 @@ def export_sosi_to_gpkg(
         rows = []
         for obj in punkt_objs:
             try:
-                coords = obj.scaled_coordinates(enhet, origo_n, origo_e)
+                z_override = _resolve_z_override(obj, objtype_z_property)
+                coords = obj.scaled_coordinates(enhet, origo_n, origo_e, z_override=z_override)
                 if not coords:
                     continue
                 n, e, h = coords[0]
@@ -139,13 +171,16 @@ def export_sosi_to_gpkg(
         rows = []
         for obj in kurve_objs:
             try:
+                z_override = _resolve_z_override(obj, objtype_z_property)
                 if obj.object_type == "BUEP":
                     coords = densify_buep(
                         obj, enhet, origo_n, origo_e,
                         num_segments=buep_segments,
                     )
+                    if z_override is not None:
+                        coords = [(n, e, z_override) for n, e, _ in coords]
                 else:
-                    coords = obj.scaled_coordinates(enhet, origo_n, origo_e)
+                    coords = obj.scaled_coordinates(enhet, origo_n, origo_e, z_override=z_override)
                 if len(coords) < 2:
                     continue
                 line_coords = [(e, n, h) for n, e, h in coords]
