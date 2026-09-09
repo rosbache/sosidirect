@@ -106,13 +106,27 @@ class SosiObject:
         enhet: float,
         origo_n: float = 0.0,
         origo_e: float = 0.0,
+        z_override: Optional[float] = None,
     ) -> List[Tuple[float, float, float]]:
         """Return coordinates scaled by *enhet* and shifted by origin.
 
         Raw SOSI coordinates are stored as (N, E, H).  Returned values
         are in the same axis order (northing, easting, height) — the
         exporter layer is responsible for any axis swap.
+
+        Parameters
+        ----------
+        z_override:
+            When provided, replace the H component of every returned point
+            with this value (e.g. from a ``..HØYDE`` property on the object).
+            Useful when the coordinate block contains no Z (``..NØ``) and the
+            elevation is stored as a separate attribute.
         """
+        if z_override is not None:
+            return [
+                (n * enhet + origo_n, e * enhet + origo_e, z_override)
+                for n, e, h in self.raw_coordinates
+            ]
         return [
             (n * enhet + origo_n, e * enhet + origo_e, h * enhet)
             for n, e, h in self.raw_coordinates
@@ -357,6 +371,47 @@ def resolve_flate_geometry(
     return ring
 
 
+def _ring_area_2d(ring: List[Tuple[float, float, float]]) -> float:
+    """Return the absolute 2D area of a ring using the shoelace formula.
+
+    Ring points are ``(N, E, H)``; only N and E are used.
+    """
+    area = 0.0
+    n = len(ring)
+    for i in range(n - 1):
+        n0, e0, _ = ring[i]
+        n1, e1, _ = ring[i + 1]
+        area += e0 * n1 - e1 * n0
+    return abs(area) * 0.5
+
+
+def _split_into_rings(
+    chain: List[Tuple[float, float, float]],
+) -> List[List[Tuple[float, float, float]]]:
+    """Split a chain of points into closed sub-rings.
+
+    Whenever the chain returns to the start of the current ring segment, that
+    segment is closed off and a new segment begins.  Any trailing unclosed
+    segment is closed by appending its first point.
+    """
+    rings: List[List[Tuple[float, float, float]]] = []
+    start = 0
+    for i in range(1, len(chain)):
+        if _points_close(chain[i], chain[start]):
+            ring = chain[start : i + 1]
+            if len(ring) >= 4:  # at least 3 distinct + closing point
+                rings.append(ring)
+            start = i + 1
+    # Handle any remaining unclosed tail
+    tail = chain[start:]
+    if len(tail) >= 3:
+        if not _points_close(tail[0], tail[-1]):
+            tail = tail + [tail[0]]
+        if len(tail) >= 4:
+            rings.append(tail)
+    return rings
+
+
 def resolve_flate_rings(
     flate: SosiObject,
     all_objects: Dict[int, SosiObject],
@@ -366,8 +421,11 @@ def resolve_flate_rings(
 ) -> Tuple[Optional[List[Tuple[float, float, float]]], List[List[Tuple[float, float, float]]]]:
     """Build outer ring and hole rings from a FLATE's REF list.
 
-    Positive ref IDs contribute to the outer ring; consecutive runs of
-    negative ref IDs each form one interior hole ring.
+    All ref IDs are chained in order; the **sign** of each ref indicates only
+    the traversal direction (positive = forward, negative = reversed) — it
+    does **not** distinguish outer boundary from holes.  Multiple closed loops
+    within the chained result are split into separate rings; the ring with the
+    largest 2-D area is returned as the outer ring and the rest as holes.
 
     Returns a tuple ``(outer_ring, holes)`` where each ring is a list of
     ``(N, E, H)`` tuples.  ``outer_ring`` is *None* if it could not be built
@@ -376,50 +434,43 @@ def resolve_flate_rings(
     if not flate.refs:
         return None, []
 
-    def _chain_refs(
-        signed_ids: List[int],
-    ) -> Optional[List[Tuple[float, float, float]]]:
-        """Chain a sequence of signed ref IDs into a single closed ring."""
-        ring: List[Tuple[float, float, float]] = []
-        for signed_id in signed_ids:
-            abs_id = abs(signed_id)
-            ref_obj = all_objects.get(abs_id)
-            if ref_obj is None:
-                logger.warning(
-                    "FLATE %d references missing object %d — skipping ref",
-                    flate.object_id, abs_id,
-                )
-                continue
-            coords = ref_obj.scaled_coordinates(enhet, origo_n, origo_e)
-            if signed_id < 0:
-                coords = list(reversed(coords))
-            if ring and coords and _points_close(ring[-1], coords[0]):
-                coords = coords[1:]
-            ring.extend(coords)
-        if len(ring) < 3:
-            return None
-        if not _points_close(ring[0], ring[-1]):
-            ring.append(ring[0])
-        return ring
-
-    # Partition refs into consecutive same-sign runs.
-    # Positive runs → outer ring segments; each negative run → one hole.
-    outer_ids: List[int] = []
-    hole_groups: List[List[int]] = []
-    current_hole: Optional[List[int]] = None
-
+    # Build a single continuous chain from all refs, using sign for direction.
+    chain: List[Tuple[float, float, float]] = []
     for signed_id in flate.refs:
-        if signed_id > 0:
-            outer_ids.append(signed_id)
-            current_hole = None  # reset hole accumulator
-        else:
-            if current_hole is None:
-                current_hole = []
-                hole_groups.append(current_hole)
-            current_hole.append(signed_id)
+        abs_id = abs(signed_id)
+        ref_obj = all_objects.get(abs_id)
+        if ref_obj is None:
+            logger.warning(
+                "FLATE %d references missing object %d — skipping ref",
+                flate.object_id, abs_id,
+            )
+            continue
+        coords = ref_obj.scaled_coordinates(enhet, origo_n, origo_e)
+        if signed_id < 0:
+            coords = list(reversed(coords))
+        # Deduplicate junction between consecutive refs.
+        if chain and coords and _points_close(chain[-1], coords[0]):
+            coords = coords[1:]
+        chain.extend(coords)
 
-    outer_ring = _chain_refs(outer_ids) if outer_ids else None
-    holes = [h for g in hole_groups if (h := _chain_refs(g)) is not None]
+    if len(chain) < 3:
+        return None, []
+
+    # Split the chain into closed sub-rings.
+    rings = _split_into_rings(chain)
+
+    if not rings:
+        # Chain never closed — close it manually as a single ring.
+        chain.append(chain[0])
+        if len(chain) >= 4:
+            rings = [chain]
+        else:
+            return None, []
+
+    # Largest area ring → outer boundary; rest → holes.
+    rings.sort(key=_ring_area_2d, reverse=True)
+    outer_ring = rings[0]
+    holes = rings[1:]
 
     return outer_ring, holes
 
