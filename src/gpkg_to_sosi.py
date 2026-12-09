@@ -32,7 +32,7 @@ from shapely.geometry import (
 )
 from shapely.geometry.base import BaseGeometry
 
-from sosidirect2ifc.sosi_parser import load_koordsys_map
+from sosidirect.sosi_parser import load_koordsys_map
 
 logger = logging.getLogger(__name__)
 

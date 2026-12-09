@@ -1,3 +1,15 @@
+# SOSI files
+*.sos
+
+#geopakcage files
+*.gpkg
+
+#IFC files
+*.ifc
+
+# DXF files
+*.dxf
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
