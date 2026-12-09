@@ -1,24 +1,32 @@
+# Copied from gpkg2ifc (commit be32407) by sync_sosidirect.py - do not edit here.
 """Convert a SOSI VA file to an enriched 3D GeoPackage.
 
 Parses SOSI PUNKT and KURVE objects from VA (water/wastewater) data and
 writes them as GeoPackage layers with:
 
-  - **Pipes** (``ledning`` layer):  3D LineString geometry with Z linearly
-    interpolated from ``F_Z`` to ``T_Z`` (invert elevations at start/end).
-    Interior vertices with non-zero H are kept as anchor points.
+  - **Pipes** (``ledning`` layer):  3D LineString geometry.  Z comes from
+    ``F_Z``/``T_Z`` at the ends (falling back to the vertex H) and valid
+    interior H, linearly interpolated between them (see ``pipe_z``).
+    Vertices outside the known heights get NaN, filled by ``geopkg2ifc``
+    from the DEM minus the style rule's ``missing_elevation_depth``.
+    Columns ``Z_SOURCE``, ``Z_SUSPECT`` and ``Z_NOTE`` describe the result.
   - **Manholes** (``kum`` layer):  3D Point geometry with Z = TOPPLOKKH.
-    ``CYLINDER_HEIGHT`` column computed as TOPPLOKKH − HBUNN (or 2.0 m
-    default when heights are unavailable/invalid).
+    ``CYLINDER_HEIGHT`` column computed as TOPPLOKKH − HBUNN, else from the
+    lowest connected pipe end (``HEIGHT_SOURCE = pipe_invert``), else a
+    2.0 m default.
   - **Drainage inlets** (``sluk`` layer): 3D Point geometry.
   - **Other VA points** (``va_punkt`` layer): remaining point OBJTYPEs.
+  - **Network**: every pipe end is connected to a point (``FSID`` / ``TSID``,
+    else snapping) or to other pipe ends; see ``va_network`` for the
+    ``FROM_*`` / ``TO_*`` / ``N_PIPES`` / ``BOTTOM_Z`` columns.
 
 The output GeoPackage is designed to be processed directly by
 ``geopkg2ifc.py`` with ``config-va-sosi.jsonc``.
 
 Usage::
 
-    python sosidirect/va_sosi_to_gpkg.py sosidirect/KabelkartVAgva.sos output/va_data.gpkg
-    python sosidirect/va_sosi_to_gpkg.py --epsg 25832 input.sos output.gpkg
+    python -m sosidirect.va_sosi_to_gpkg sosidirect/KabelkartVAgva.sos output/va_data.gpkg
+    python -m sosidirect.va_sosi_to_gpkg --epsg 25832 input.sos output.gpkg
 
 Dependencies:
     - geopandas (+ pyogrio for GPKG I/O)
@@ -30,21 +38,22 @@ from __future__ import annotations
 
 import argparse
 import logging
-import math
 import os
 import re
-import sys
-from collections import OrderedDict
-from typing import Dict, List, Optional, Sequence, Tuple
+from collections import Counter
+from typing import Dict, List, Optional, Tuple
 
-# Allow running from repo root or sosidirect/ directory
-if __package__ is None or __package__ == "":
-    sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-    sys.path.insert(0, os.path.dirname(__file__))
-
+# Run as a module: python -m sosidirect.va_sosi_to_gpkg ...
 import geopandas as gpd
 from shapely.geometry import LineString, Point
 
+from sosidirect.pipe_z import PipeZResult, arc_coords_for_z, pipe_coords_with_z
+from sosidirect.va_network import (
+    DEFAULT_MAX_REF_DISTANCE,
+    DEFAULT_SNAP_TOLERANCE,
+    derive_manhole_bottoms,
+    resolve_network,
+)
 from sosidirect.sosi_parser import (
     SosiObject,
     densify_buep,
@@ -72,75 +81,29 @@ _PIPE_TYPES = {
 
 
 # ============================================================================
-# Z-interpolation for pipes
+# Z for pipes
 # ============================================================================
 
-def _interpolated_coords(
+def _pipe_z(
     obj: SosiObject,
     enhet: float,
     origo_n: float = 0.0,
     origo_e: float = 0.0,
-) -> Tuple[List[Tuple[float, float, float]], bool]:
-    """Return 3D coords with Z linearly interpolated from F_Z to T_Z.
+    buep_segments: int = 16,
+) -> PipeZResult:
+    """Pipe coordinates (N, E, Z) with Z from F_Z / T_Z and vertex H.
 
-    Ported from sosi_kurve_to_ifc.py.
-
-    Returns:
-        Tuple of (coords_list, has_valid_fz_tz) where coords are (N, E, H)
-        and the boolean indicates whether F_Z/T_Z interpolation was applied.
+    See :mod:`sosidirect.pipe_z`.  Vertices whose height is not
+    known get NaN (filled later from the DEM minus the rule's depth).
     """
-    coords = obj.scaled_coordinates(enhet, origo_n, origo_e)  # (N, E, H)
-    if len(coords) < 2:
-        return coords, False
-
-    f_z_raw = obj.get_property("F_Z")
-    t_z_raw = obj.get_property("T_Z")
-
-    if f_z_raw is None or t_z_raw is None:
-        return coords, False
-
-    try:
-        f_z = float(f_z_raw.replace(",", "."))
-        t_z = float(t_z_raw.replace(",", "."))
-    except (ValueError, AttributeError):
-        return coords, False
-
-    # Check for sentinel values
-    if f_z <= _INVALID_Z_THRESHOLD or t_z <= _INVALID_Z_THRESHOLD:
-        return coords, False
-
-    # Cumulative 2D distance along the polyline
-    chain = [0.0]
-    for i in range(1, len(coords)):
-        n0, e0, _ = coords[i - 1]
-        n1, e1, _ = coords[i]
-        chain.append(chain[-1] + math.hypot(n1 - n0, e1 - e0))
-
-    if chain[-1] <= 0.0:
-        return [(n, e, f_z) for n, e, _ in coords], True
-
-    # Anchors: endpoints use F_Z/T_Z; interior points with non-zero H kept
-    last = len(coords) - 1
-    anchors = [(0, f_z)]
-    for i in range(1, last):
-        _, _, h = coords[i]
-        if h != 0.0:
-            anchors.append((i, h))
-    anchors.append((last, t_z))
-
-    # Linear interpolation between each pair of anchors by distance
-    out: List[Optional[Tuple[float, float, float]]] = [None] * len(coords)
-    for k in range(len(anchors) - 1):
-        ia, za = anchors[k]
-        ib, zb = anchors[k + 1]
-        da, db = chain[ia], chain[ib]
-        span = db - da
-        for j in range(ia, ib + 1):
-            t = 0.0 if span == 0.0 else (chain[j] - da) / span
-            n, e, _ = coords[j]
-            out[j] = (n, e, za + (zb - za) * t)
-
-    return out, True
+    raw = obj.scaled_coordinates(enhet, origo_n, origo_e)  # (N, E, H)
+    coords = raw
+    if obj.object_type == "BUEP":
+        coords = arc_coords_for_z(
+            densify_buep(obj, enhet, origo_n, origo_e, num_segments=buep_segments),
+            raw,
+        )
+    return pipe_coords_with_z(coords, obj.get_property("F_Z"), obj.get_property("T_Z"))
 
 
 # ============================================================================
@@ -163,6 +126,8 @@ def _coerce_scalar(value: object) -> object:
         return ""
     if text.lower() in {"true", "false"}:
         return text.lower() == "true"
+    if re.fullmatch(r"[-+]?0\d+(?:\.\d*)?", text):
+        return text  # leading zeros (codes like kommunenummer "0301") stay text
     if re.fullmatch(r"[-+]?\d+", text):
         try:
             return int(text)
@@ -307,6 +272,8 @@ def export_va_sosi_to_gpkg(
     *,
     epsg: Optional[int] = None,
     buep_segments: int = 16,
+    snap_tolerance: float = DEFAULT_SNAP_TOLERANCE,
+    max_ref_distance: float = DEFAULT_MAX_REF_DISTANCE,
 ) -> Dict[str, object]:
     """Export a SOSI VA file to an enriched 3D GeoPackage.
 
@@ -315,11 +282,16 @@ def export_va_sosi_to_gpkg(
     sosi_path:
         Path to the SOSI text file.
     output_gpkg_path:
-        Output GeoPackage file path.
+        Output GeoPackage file path.  An existing file is replaced.
     epsg:
         Override EPSG code.  If *None*, auto-detected from header KOORDSYS.
     buep_segments:
         Number of segments for BUEP arc densification.
+    snap_tolerance:
+        Pipe ends without a usable FSID / TSID connect to a point or other
+        pipe ends within this plan distance (metres).
+    max_ref_distance:
+        An FSID / TSID point farther than this from the pipe end is not used.
 
     Returns
     -------
@@ -353,58 +325,47 @@ def export_va_sosi_to_gpkg(
     written_layers: List[str] = []
     counts: Dict[str, int] = {}
     first_layer = True
+    # Replace an existing output file: the point layers are written in append
+    # mode, so a re-export into the same file would duplicate them.
+    if os.path.isfile(output_gpkg_path):
+        os.remove(output_gpkg_path)
 
     # ------------------------------------------------------------------
     # LEDNING layer (all pipe KURVE objects in one layer)
     # ------------------------------------------------------------------
+    z_source_counts: Counter = Counter()
+    z_suspect_count = 0
+    pipe_rows: List[Dict] = []
     if kurve_objs:
-        rows = []
-        interpolated_count = 0
-        raw_count = 0
+        rows = pipe_rows
 
         for obj in kurve_objs:
             try:
-                # Get coordinates — BUEP needs arc densification
-                if obj.object_type == "BUEP":
-                    coords = densify_buep(
-                        obj, enhet, origo_n, origo_e,
-                        num_segments=buep_segments,
-                    )
-                    has_fz_tz = False
-                else:
-                    coords, has_fz_tz = _interpolated_coords(
-                        obj, enhet, origo_n, origo_e,
-                    )
-
-                if len(coords) < 2:
+                pz = _pipe_z(obj, enhet, origo_n, origo_e, buep_segments)
+                if len(pz.coords) < 2:
                     skipped[obj.object_id] = "fewer than 2 coordinates"
                     continue
 
-                if has_fz_tz:
-                    interpolated_count += 1
-                else:
-                    raw_count += 1
+                z_source_counts[pz.source] += 1
+                z_suspect_count += pz.suspect
 
-                # Swap (N, E, H) → (E, N, H) for standard XY axes
-                line_coords = [(e, n, h) for n, e, h in coords]
-                geom = LineString(line_coords)
+                # Swap (N, E, Z) → (E, N, Z) for standard XY axes
+                geom = LineString([(e, n, z) for n, e, z in pz.coords])
 
                 attrs = _build_kurve_attributes(obj)
-                attrs["HAS_FZ_TZ"] = has_fz_tz
+                attrs["Z_SOURCE"] = pz.source
+                attrs["Z_SUSPECT"] = pz.suspect
+                attrs["Z_NOTE"] = pz.note or None
                 rows.append({**attrs, "geometry": geom})
 
             except Exception as exc:
                 skipped[obj.object_id] = str(exc)
 
         if rows:
-            _write_layer(rows, output_gpkg_path, "ledning", crs, first_layer)
-            first_layer = False
-            written_layers.append("ledning")
-            counts["ledning"] = len(rows)
             logger.info(
-                f"  ledning: {len(rows)} pipes "
-                f"({interpolated_count} with F_Z/T_Z interpolation, "
-                f"{raw_count} raw coordinates)"
+                f"  ledning: {len(rows)} pipes, Z_SOURCE: "
+                + ", ".join(f"{k}={v}" for k, v in sorted(z_source_counts.items()))
+                + f"; {z_suspect_count} flagged Z_SUSPECT"
             )
 
     # ------------------------------------------------------------------
@@ -460,7 +421,29 @@ def export_va_sosi_to_gpkg(
         except Exception as exc:
             skipped[obj.object_id] = str(exc)
 
-    # Write point layers
+    # ------------------------------------------------------------------
+    # Network: pipe ends -> points, manhole bottoms from pipe ends
+    # ------------------------------------------------------------------
+    all_points = kum_rows + sluk_rows + va_punkt_rows
+    network = resolve_network(pipe_rows, all_points, snap_tolerance=snap_tolerance,
+                              max_ref_distance=max_ref_distance)
+    derive_manhole_bottoms(pipe_rows, all_points, network)
+    if pipe_rows:
+        logger.info(
+            "  network: pipe ends "
+            + ", ".join(f"{k}={v}" for k, v in sorted(network.ends.items()))
+            + f"; {network.bad_refs} unusable FSID/TSID; "
+            f"{network.manholes_from_pipes} manhole bottom(s) from pipe ends; "
+            f"{network.inverts_below_bottom} pipe end(s) below the manhole bottom"
+        )
+
+    # Write layers
+    if pipe_rows:
+        _write_layer(pipe_rows, output_gpkg_path, "ledning", crs, first_layer)
+        first_layer = False
+        written_layers.append("ledning")
+        counts["ledning"] = len(pipe_rows)
+
     if kum_rows:
         _write_layer(kum_rows, output_gpkg_path, "kum", crs, first_layer)
         first_layer = False
@@ -496,6 +479,9 @@ def export_va_sosi_to_gpkg(
         "total_objects": len(sosi.objects),
         "layers": written_layers,
         "counts": counts,
+        "z_source_counts": dict(z_source_counts),
+        "z_suspect_count": z_suspect_count,
+        "network": network.as_dict(),
         "skipped": skipped,
         "output_gpkg": output_gpkg_path,
     }
@@ -520,6 +506,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--buep-segments", type=int, default=16,
         help="Number of segments for BUEP arc densification (default: 16)",
     )
+    parser.add_argument(
+        "--snap-tolerance", type=float, default=DEFAULT_SNAP_TOLERANCE,
+        help="Connect pipe ends without a usable FSID/TSID to points or other pipe "
+             f"ends within this distance in metres (default: {DEFAULT_SNAP_TOLERANCE})",
+    )
+    parser.add_argument(
+        "--max-ref-distance", type=float, default=DEFAULT_MAX_REF_DISTANCE,
+        help="Ignore an FSID/TSID point farther than this from the pipe end, in "
+             f"metres (default: {DEFAULT_MAX_REF_DISTANCE})",
+    )
     return parser
 
 
@@ -533,6 +529,8 @@ def main() -> int:
         args.output_gpkg,
         epsg=args.epsg,
         buep_segments=args.buep_segments,
+        snap_tolerance=args.snap_tolerance,
+        max_ref_distance=args.max_ref_distance,
     )
 
     hdr = summary["header"]
@@ -547,6 +545,19 @@ def main() -> int:
     print(f"  Layers written: {summary['layers']}")
     for layer_name, count in summary["counts"].items():
         print(f"    {layer_name}: {count} features")
+    if summary["z_source_counts"]:
+        print("  Pipe heights (Z_SOURCE):")
+        for source, count in sorted(summary["z_source_counts"].items()):
+            print(f"    {source}: {count}")
+        print(f"    flagged Z_SUSPECT: {summary['z_suspect_count']}")
+    net = summary["network"]
+    if net["ends"]:
+        print("  Network (pipe ends):")
+        for kind in ("sid", "snap", "pipe", "none"):
+            print(f"    {kind}: {net['ends'].get(kind, 0)}")
+        print(f"    unusable FSID/TSID: {net['bad_refs']}")
+        print(f"    manhole bottoms from pipe ends: {net['manholes_from_pipes']}")
+        print(f"    pipe ends below the manhole bottom: {net['inverts_below_bottom']}")
     if summary["skipped"]:
         n_skipped = len(summary["skipped"])
         print(f"  Skipped: {n_skipped} objects")

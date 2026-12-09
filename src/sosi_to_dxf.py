@@ -43,14 +43,14 @@ _ROOT = _HERE.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from src.sosi_parser import (  # noqa: E402  (after sys.path manipulation)
+from sosidirect.sosi_parser import (  # noqa: E402  (after sys.path manipulation)
     SosiFile,
     SosiObject,
     densify_buep,
     parse_sosi_file,
     resolve_flate_rings,
 )
-from src.sosi_to_gpkg import (  # noqa: E402
+from sosidirect.sosi_to_gpkg import (  # noqa: E402
     _flatten_properties,
     _sanitize_property_name,
 )
@@ -61,7 +61,7 @@ logger = logging.getLogger(__name__)
 # Helpers
 # ---------------------------------------------------------------------------
 
-_KOORDSYS_JSONC = _ROOT / "settings" / "sosi_koordsys.jsonc"
+_KOORDSYS_JSONC = _ROOT / "sosidirect" / "sosi_koordsys.jsonc"
 
 
 def _layer_name(obj: SosiObject) -> str:
@@ -322,7 +322,7 @@ def sosi_to_dxf(
         Destination ``.dxf`` file path (will be overwritten if it exists).
     koordsys_jsonc:
         Optional path to the KOORDSYS → EPSG mapping file.  Defaults to
-        ``settings/sosi_koordsys.jsonc`` relative to the project root.
+        ``sosidirect/sosi_koordsys.jsonc`` relative to the project root.
     objtype_z_property:
         Mapping of OBJTYPE value (case-sensitive, as in the SOSI file) to a
         normalised property key whose float value should be used as the Z

@@ -41,9 +41,9 @@ from pydantic import BaseModel
 # ---------------------------------------------------------------------------
 # Local SOSI modules
 # ---------------------------------------------------------------------------
-from sosi_parser import SosiFile, SosiHeader, load_koordsys_map, parse_sosi_file
-from sosi_to_gpkg import export_sosi_to_gpkg
-from va_sosi_to_gpkg import export_va_sosi_to_gpkg
+from sosidirect.sosi_parser import SosiFile, SosiHeader, load_koordsys_map, parse_sosi_file
+from sosidirect.sosi_to_gpkg import export_sosi_to_gpkg
+from sosidirect.va_sosi_to_gpkg import export_va_sosi_to_gpkg
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -90,7 +90,7 @@ def _sosi_preview(path: Path) -> dict:
     counts: dict = {}
     epsg_detected: Optional[int] = None
     try:
-        koordsys_jsonc = str(_ROOT / "settings" / "sosi_koordsys.jsonc")
+        koordsys_jsonc = str(_ROOT / "sosidirect" / "sosi_koordsys.jsonc")
         sosi = parse_sosi_file(str(path), koordsys_jsonc=koordsys_jsonc)
         h = sosi.header
         kmap = load_koordsys_map(koordsys_jsonc).get("koordsys", {})
